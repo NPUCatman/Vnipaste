@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+*.spec
+
+# Local output
+*.mp4
+*.log
+logs/
+recordings/
+tmp/
+.devdata/
+.pytest-data/
+.exe-data/
+.exe-*/
+pytest-of-*/
+.acl-backup/
+build*/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local secrets
+.env

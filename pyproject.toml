@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vnipaste"
+version = "0.2.0"
+description = "Press F2, drag a region, record it, and paste the MP4 anywhere."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "PyQt5==5.15.11",
+    "mss==10.0.0",
+]
+
+[project.scripts]
+vnipaste = "vnipaste.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
