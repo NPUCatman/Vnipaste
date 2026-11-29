@@ -4,7 +4,7 @@ import logging
 import os
 
 from PyQt5.QtCore import QPoint, QRect, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
 from PyQt5.QtWidgets import QWidget
 
 from .screen import (
@@ -125,6 +125,10 @@ class SelectionOverlay(QWidget):
         self._active = True
         self._backdrop.show_for(monitor, self._shot)
         self.setGeometry(monitor.x, monitor.y, monitor.width, monitor.height)
+        # A per-pixel translucent window is mouse-transparent in fully transparent
+        # areas on Windows. A full-window mask keeps the entire screen draggable.
+        self.setMask(QRegion(0, 0, monitor.width, monitor.height))
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -190,6 +194,9 @@ class SelectionOverlay(QWidget):
             log.info("Overlay first paint: %s visible=%s", self.rect(), self.isVisible())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        # Fully transparent pixels are mouse-transparent on a layered window.
+        # Keep a barely visible alpha floor so the whole monitor receives drags.
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
         selection = self._selection_rect()
         if not selection.isNull() and selection.width() > 0 and selection.height() > 0:
             painter.drawPixmap(selection, self._shot, selection)

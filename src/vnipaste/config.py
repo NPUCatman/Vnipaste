@@ -121,6 +121,7 @@ class Config:
     save_dir: str = field(default_factory=lambda: str(default_save_dir()))
     copy_to_clipboard: bool = True
     open_folder_after_save: bool = False
+    show_floating_bar: bool = True
     max_duration_seconds: int = 600
     gif_fps: int = 12
     gif_max_width: int = 480
@@ -190,6 +191,7 @@ class Config:
             self.gif_colors = 128
         self.copy_to_clipboard = bool(self.copy_to_clipboard)
         self.open_folder_after_save = bool(self.open_folder_after_save)
+        self.show_floating_bar = bool(self.show_floating_bar)
         self.ffmpeg_path = str(self.ffmpeg_path or "").strip()
         self.log_level = str(self.log_level or "INFO").upper()
 

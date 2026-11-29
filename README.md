@@ -8,9 +8,10 @@ Vnipaste 是一个面向 Windows 的轻量级“Snipaste + 录屏表情包”工
 - **F2**：框选录制 → 自动保存 **H.264 MP4** → 文件进剪贴板
 - **F3**：框选录制 → 自动转 **GIF**（控制宽度、帧率、颜色和目标体积）→ GIF 文件进剪贴板
 - 拖拽 = 自定义区域；**单击 = 直接截/录鼠标下整个窗口**（桌面/任务栏退化为整屏）
+- **常驻悬浮控制条**：右下角小条，截图 / 视频 / GIF 一键触发；托盘图标被 Windows 隐藏时也能用
 - 常驻系统托盘，便携文件夹版，无网络请求
 
-> 当前版本：`0.2.1`（Windows 10 2004+ / Windows 11，已在 Windows 11 双屏混合缩放环境实测）
+> 当前版本：`0.2.2`（Windows 10 2004+ / Windows 11，已在 Windows 11 双屏混合缩放环境实测）
 
 ## 为什么没有直接用现成的？
 
@@ -71,9 +72,9 @@ Vnipaste 是一个面向 Windows 的轻量级“Snipaste + 录屏表情包”工
 .\dist\Vnipaste\Vnipaste.exe
 ```
 
-也可以解压 `dist\Vnipaste-0.2.1-portable.zip`，进入解压后的 `Vnipaste` 文件夹，双击 `Vnipaste.exe`。
+也可以解压 `dist\Vnipaste-0.2.2-portable.zip`，进入解压后的 `Vnipaste` 文件夹，双击 `Vnipaste.exe`。
 
-首次运行会弹出一个欢迎框，说明它常驻托盘；之后按 **F1 / F2 / F3** 使用。
+首次运行会弹出一个欢迎框，说明它常驻托盘，并在屏幕右下角显示悬浮控制条；之后按 **F1 / F2 / F3** 使用。
 
 > 这是 **onedir 便携版**：`Vnipaste.exe` 必须和 `_internal` 文件夹放在一起，不能只把 exe 单独拷走。不要用旧版的单文件 exe。
 
@@ -155,6 +156,18 @@ GIF 的体积控制是**多轮自动降级**：先按配置的最大宽度/帧�
 
 取消选区：`Esc`、右键，或再按一次当前快捷键。
 
+### 悬浮控制条
+
+启动后屏幕右下角会显示一条深色控制条：
+
+- **截图 F1 / 视频 F2 / GIF F3**：直接触发对应功能；录制中点击会停止并保存
+- **⋯ 菜单**：快捷键状态、打开保存文件夹、编辑配置、退出
+- 按住空白处可以拖动位置
+- 它使用 `WDA_EXCLUDEFROMCAPTURE`，不会出现在截图或录像里
+- 如果不需要，可在配置里设 `"show_floating_bar": false` 后重启
+
+Windows 11 经常把新应用的托盘图标收进任务栏的 `^` 溢出区；悬浮条是始终可见的备用入口，两者可以同时使用。
+
 ### 托盘菜单
 
 - **截图 (F1)**
@@ -191,6 +204,7 @@ Vnipaste.exe --quit    # 正常退出（录制中会先保存）
 | `save_dir` | `%USERPROFILE%\Videos\Vnipaste` | 保存目录，支持环境变量 |
 | `copy_to_clipboard` | `true` | 录制停止后是否把文件放进剪贴板 |
 | `open_folder_after_save` | `false` | 保存后是否自动打开文件夹 |
+| `show_floating_bar` | `true` | 是否显示右下角悬浮控制条（重启生效） |
 | `max_duration_seconds` | `600` | 最长录制时长，到时自动停止 |
 | `gif_fps` | `12` | GIF 帧率，5–30 |
 | `gif_max_width` | `480` | GIF 最大宽度，120–1280；高度按比例 |
@@ -199,7 +213,7 @@ Vnipaste.exe --quit    # 正常退出（录制中会先保存）
 | `ffmpeg_path` | `""` | 自定义 ffmpeg.exe 路径 |
 | `log_level` | `"INFO"` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 
-修改后从托盘选择 **重新加载配置**；三个快捷键会重新注册。
+修改后从托盘选择 **重新加载配置**（或重启程序）；三个快捷键会重新注册。
 
 ### 快捷键冲突
 
@@ -219,7 +233,14 @@ Vnipaste 会优先拿到这些键，因此可能影响原应用。若冲突，�
 }
 ```
 
-注册失败时托盘会提示，其余功能仍可用。
+注册失败时，悬浮条标题会变成 **Vnipaste ⚠**，并弹出“快捷键状态”窗口；被占用的键会**每 3 秒自动重试**，占用解除后自动恢复。右下角悬浮条始终可用。
+
+### 快捷键没反应 / 总觉得要重开程序
+
+- Vnipaste 是常驻程序，正常关闭欢迎框/编辑器后**不会退出**；右下角悬浮条在就说明它还在运行。
+- 再次双击 exe 不会启动第二个实例，只会唤醒已有实例（会弹“已在运行”提示）。
+- 如果悬浮条标题有 **⚠**，说明对应快捷键被别的程序占用；点 `⋯ → 快捷键状态` 查看。常见冲突：Snipaste 占用 F1、资源管理器占用 F2、浏览器占用 F3。
+- 退出占用程序后无需重启 Vnipaste，最多 3 秒自动恢复；也可在配置里换成 `Ctrl+Alt+S/V/G`。
 
 ## 技术实现
 
@@ -235,6 +256,7 @@ F1 / F2 / F3
              ├─ F2 → Recorder：mss → BGRA → ffmpeg → H.264 MP4
              ├─ F3 → Recorder → convert_to_gif（palettegen/paletteuse，体积降级）
              ├─ RecordingHUD + RecordingBorder
+             ├─ MiniBar：右下角常驻悬浮控制条
              ├─ Clipboard：图像剪贴板 / CF_HDROP 文件
              └─ Toast + SystemTray
 ```
@@ -257,6 +279,7 @@ src/vnipaste/
   overlay.py      # 冻结背景层 + 透明选区层 + 单击窗口回退
   editor.py       # 截图编辑器（标注/马赛克/文字）+ 贴图窗口
   hud.py          # 录制控制条 + 选区边框
+  bar.py          # 右下角常驻悬浮控制条
   recorder.py     # mss → ffmpeg 管道、MP4 封装
   gif.py          # MP4 → 体积受控的 GIF
   clipboard.py    # 文件剪贴板 + CF_HDROP 回退
@@ -280,7 +303,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 产物：
 
 - `dist\Vnipaste\Vnipaste.exe`（便携文件夹版，含 `_internal`）
-- `dist\Vnipaste-0.2.1-portable.zip`（可直接解压使用）
+- `dist\Vnipaste-0.2.2-portable.zip`（可直接解压使用）
 
 构建使用 PyInstaller `--onedir --windowed`。**不使用 onefile**：单文件模式需要把运行库解压到临时目录，在部分安全软件/受限临时目录下会报 `Could not create temporary directory!`，表现为双击无反应。
 
@@ -292,7 +315,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ### exe 打不开 / 双击没反应？
 
 1. 确认路径是 `Vnipaste.exe` **所在的文件夹**里的 exe，并且同目录有 `_internal`；不要只复制 exe。
-2. 首次启动会弹欢迎框；若没有，检查托盘溢出区（`^`）里是否有 Vnipaste 图标。
+2. 首次启动会弹欢迎框，并在右下角出现悬浮控制条；若托盘图标没显示，直接用悬浮条即可。Windows 11 的托盘图标可能在 `^` 溢出区里，可拖到任务栏固定。
 3. 从 PowerShell 运行一次，观察是否有报错：
 
    ```powershell

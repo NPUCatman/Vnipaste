@@ -56,6 +56,7 @@ def test_config_normalisation():
     assert cfg.gif_fps == 12
     assert cfg.gif_max_width == 480
     assert cfg.gif_max_mb == 6
+    assert cfg.show_floating_bar is True
 
 
 def test_duplicate_hotkeys_are_resolved():

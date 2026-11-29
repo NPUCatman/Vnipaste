@@ -26,6 +26,7 @@ WM_START_RECORDING = _user32.RegisterWindowMessageW("Vnipaste.StartRecording")
 WM_STOP_RECORDING = _user32.RegisterWindowMessageW("Vnipaste.StopRecording")
 WM_ACTIVATE = _user32.RegisterWindowMessageW("Vnipaste.Activate")
 WM_QUIT_APP = _user32.RegisterWindowMessageW("Vnipaste.Quit")
+WM_RETRY_HOTKEYS = 0x8000 + 0x2A
 CONTROL_WINDOW_TITLE = "VnipasteControlWindow"
 
 LABELS = {"screenshot": "截图", "video": "录制", "gif": "GIF"}
@@ -85,6 +86,8 @@ _user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, w
 _user32.RegisterHotKey.restype = wintypes.BOOL
 _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.UnregisterHotKey.restype = wintypes.BOOL
+_user32.IsWindow.argtypes = [wintypes.HWND]
+_user32.IsWindow.restype = wintypes.BOOL
 _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
 
@@ -93,6 +96,7 @@ class NativeService(QObject):
     """Dedicated Win32 message thread: global hotkeys + single-instance control messages."""
 
     hotkey_pressed = pyqtSignal(str)
+    hotkey_restored = pyqtSignal(str)
     start_requested = pyqtSignal()
     stop_requested = pyqtSignal()
     activate_requested = pyqtSignal()
@@ -139,6 +143,42 @@ class NativeService(QObject):
             self._thread = None
         self._hwnd = 0
 
+    @property
+    def alive(self) -> bool:
+        return bool(
+            self._thread is not None
+            and self._thread.is_alive()
+            and self._hwnd
+            and _user32.IsWindow(wintypes.HWND(self._hwnd))
+        )
+
+    def retry_failed(self) -> None:
+        if self._hwnd:
+            _user32.PostMessageW(wintypes.HWND(self._hwnd), WM_RETRY_HOTKEYS, 0, 0)
+
+    def _register_mode(self, mode: str, report_failure: bool) -> bool:
+        if mode not in self._specs or self.hotkey_ok.get(mode):
+            return bool(self.hotkey_ok.get(mode))
+        mods, vk = self._specs[mode]
+        ok = _user32.RegisterHotKey(
+            wintypes.HWND(self._hwnd), self._ids[mode], mods | MOD_NOREPEAT, vk
+        )
+        self.hotkey_ok[mode] = bool(ok)
+        text = self._hotkeys.get(mode, "")
+        if ok:
+            log.info("Registered %s hotkey %s", LABELS.get(mode, mode), text)
+            return True
+        error = ctypes.get_last_error()
+        if report_failure:
+            if error == ERROR_HOTKEY_ALREADY_REGISTERED:
+                self.failed.emit(f"{LABELS.get(mode, mode)}快捷键 {text} 已被其他程序占用")
+            else:
+                self.failed.emit(f"注册{LABELS.get(mode, mode)}快捷键 {text} 失败（错误码 {error}）")
+            log.warning("RegisterHotKey(%s, %s) failed: %s", mode, text, error)
+        else:
+            log.debug("Hotkey retry for %s failed: %s", mode, error)
+        return False
+
     def _run(self) -> None:
         self._thread_id = _kernel32.GetCurrentThreadId()
         instance = _kernel32.GetModuleHandleW(None)
@@ -173,21 +213,8 @@ class NativeService(QObject):
             self._ready.set()
             return
         self._hwnd = int(handle)
-        for mode, (mods, vk) in self._specs.items():
-            ok = _user32.RegisterHotKey(
-                wintypes.HWND(self._hwnd), self._ids[mode], mods | MOD_NOREPEAT, vk
-            )
-            self.hotkey_ok[mode] = bool(ok)
-            if ok:
-                log.info("Registered %s hotkey %s", LABELS.get(mode, mode), self._hotkeys.get(mode, ""))
-                continue
-            error = ctypes.get_last_error()
-            text = self._hotkeys.get(mode, "")
-            if error == ERROR_HOTKEY_ALREADY_REGISTERED:
-                self.failed.emit(f"{LABELS.get(mode, mode)}快捷键 {text} 已被其他程序占用")
-            else:
-                self.failed.emit(f"注册{LABELS.get(mode, mode)}快捷键 {text} 失败（错误码 {error}）")
-            log.warning("RegisterHotKey(%s, %s) failed: %s", mode, text, error)
+        for mode in self._specs:
+            self._register_mode(mode, report_failure=True)
         self._ready.set()
         msg = wintypes.MSG()
         try:
@@ -208,6 +235,11 @@ class NativeService(QObject):
                     if wparam == hotkey_id:
                         self.hotkey_pressed.emit(mode)
                         return 0
+                return 0
+            if message == WM_RETRY_HOTKEYS:
+                for mode in self._specs:
+                    if not self.hotkey_ok.get(mode) and self._register_mode(mode, report_failure=False):
+                        self.hotkey_restored.emit(mode)
                 return 0
             if message == WM_START_RECORDING:
                 self.start_requested.emit()

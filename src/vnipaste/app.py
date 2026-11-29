@@ -18,6 +18,7 @@ from PyQt5.QtGui import QImage
 from PyQt5.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from . import APP_NAME, APP_ID, __version__
+from .bar import MiniBar
 from .clipboard import copy_file_to_clipboard
 from .config import Config
 from .editor import EditorWindow, PinWindow
@@ -85,10 +86,13 @@ class Controller(QObject):
     RECORDING = "recording"
     FINALIZING = "finalizing"
 
-    def __init__(self, app: QApplication, config: Config) -> None:
+    def __init__(self, app: QApplication, config: Config, first_run: bool = False) -> None:
         super().__init__()
         self.app = app
         self.cfg = config
+        self._first_run = first_run
+        self._shutting_down = False
+        self._restarting_native = False
         self.state = self.IDLE
         self._recorder: Recorder | None = None
         self._pending_region: ScreenRect | None = None
@@ -110,6 +114,7 @@ class Controller(QObject):
         self.hud.stop_requested.connect(self.stop_recording)
         self.border = RecordingBorder()
         self.toast = Toast()
+        self.bar = MiniBar() if self.cfg.show_floating_bar else None
         self.tray = TrayIcon(self)
         self.tray.screenshot_requested.connect(lambda: self.start_selection("screenshot"))
         self.tray.video_requested.connect(lambda: self.start_selection("video"))
@@ -120,6 +125,14 @@ class Controller(QObject):
         self.tray.edit_config_requested.connect(self.edit_config)
         self.tray.about_requested.connect(self.show_about)
         self.tray.quit_requested.connect(self.quit)
+        if self.bar is not None:
+            self.bar.screenshot_requested.connect(lambda: self._on_hotkey("screenshot"))
+            self.bar.video_requested.connect(lambda: self._on_hotkey("video"))
+            self.bar.gif_requested.connect(lambda: self._on_hotkey("gif"))
+            self.bar.open_folder_requested.connect(self.open_save_folder)
+            self.bar.edit_config_requested.connect(self.edit_config)
+            self.bar.hotkey_status_requested.connect(self.show_hotkey_status)
+            self.bar.quit_requested.connect(self.quit)
 
         self.native = NativeService(
             {
@@ -132,19 +145,36 @@ class Controller(QObject):
         self._connect_native()
         if not self.native.start():
             log.error("Native service failed to start")
+        self._refresh_hotkey_ui()
+        if not self._first_run:
+            QTimer.singleShot(1600, self._show_conflicts_if_any)
 
         self._max_timer = QTimer(self)
         self._max_timer.setSingleShot(True)
         self._max_timer.timeout.connect(self._on_max_duration)
         self.recording_done.connect(self._on_recording_done)
         self.recording_failed.connect(self._on_recording_failed)
+        self._hotkey_timer = QTimer(self)
+        self._hotkey_timer.setInterval(3000)
+        self._hotkey_timer.timeout.connect(self._check_hotkey_health)
+        self._hotkey_timer.start()
 
         self.tray.show()
+        log.info(
+            "Tray: available=%s visible=%s iconNull=%s",
+            QSystemTrayIcon.isSystemTrayAvailable(),
+            self.tray.isVisible(),
+            self.tray.icon().isNull(),
+        )
+        QTimer.singleShot(900, lambda: log.info("Tray after 900ms: visible=%s", self.tray.isVisible()))
         self.tray.set_autostart_checked(is_autostart_enabled())
+        if self.bar is not None:
+            self.bar.show_bar()
         QTimer.singleShot(500, self._show_ready_toast)
 
     def _connect_native(self) -> None:
         self.native.hotkey_pressed.connect(self._on_hotkey)
+        self.native.hotkey_restored.connect(self._on_hotkey_restored)
         self.native.start_requested.connect(self._on_control_start)
         self.native.stop_requested.connect(self._on_control_stop)
         self.native.activate_requested.connect(self._on_control_activate)
@@ -172,6 +202,16 @@ class Controller(QObject):
     def _show_ready_toast(self) -> None:
         if self.state != self.IDLE:
             return
+        failed = self._failed_hotkey_modes()
+        if failed:
+            self.tray.set_status(f"{APP_NAME} · 部分快捷键被占用")
+            self.toast.show_message(
+                f"{APP_NAME} 已就绪（部分快捷键被占用）",
+                "点击右下角悬浮条仍可使用；被占用的键会每 3 秒自动重试",
+                kind="warning",
+                duration_ms=7000,
+            )
+            return
         if not self.ready:
             self.tray.set_status(f"{APP_NAME} · 截图可用，录制需要 ffmpeg")
             self.toast.show_message(
@@ -186,6 +226,109 @@ class Controller(QObject):
             f"{self.cfg.screenshot_hotkey} 截图 · {self.cfg.hotkey} 视频 · {self.cfg.gif_hotkey} GIF",
             duration_ms=3600,
         )
+
+    def _hotkey_entries(self) -> list[tuple[str, str, str]]:
+        return [
+            ("screenshot", "截图", self.cfg.screenshot_hotkey),
+            ("video", "视频", self.cfg.hotkey),
+            ("gif", "GIF", self.cfg.gif_hotkey),
+        ]
+
+    def _failed_hotkey_modes(self) -> list[str]:
+        return [mode for mode, _label, _key in self._hotkey_entries() if not self.native.hotkey_ok.get(mode, False)]
+
+    def _refresh_hotkey_ui(self) -> None:
+        failed_labels = [
+            f"{label} {key}"
+            for mode, label, key in self._hotkey_entries()
+            if not self.native.hotkey_ok.get(mode, False)
+        ]
+        if self.bar is not None:
+            self.bar.set_hotkey_warning(failed_labels)
+
+    def _check_hotkey_health(self) -> None:
+        if self._shutting_down:
+            return
+        if not self.native.alive:
+            log.warning("Native hotkey thread is not alive; restarting")
+            self._restart_native()
+            return
+        if self._failed_hotkey_modes():
+            self.native.retry_failed()
+            self._refresh_hotkey_ui()
+
+    def _restart_native(self) -> None:
+        if self._restarting_native or self._shutting_down:
+            return
+        self._restarting_native = True
+        try:
+            self.native.stop()
+            self.native.deleteLater()
+            self.native = NativeService(
+                {
+                    "screenshot": self.cfg.screenshot_hotkey,
+                    "video": self.cfg.hotkey,
+                    "gif": self.cfg.gif_hotkey,
+                },
+                self,
+            )
+            self._connect_native()
+            if self.native.start():
+                self.toast.show_message("后台热键已恢复", "F1/F2/F3 已重新注册", duration_ms=2600)
+            self._refresh_hotkey_ui()
+        finally:
+            self._restarting_native = False
+
+    def _on_hotkey_restored(self, mode: str) -> None:
+        label = {"screenshot": "截图", "video": "视频", "gif": "GIF"}.get(mode, mode)
+        key = {
+            "screenshot": self.cfg.screenshot_hotkey,
+            "video": self.cfg.hotkey,
+            "gif": self.cfg.gif_hotkey,
+        }.get(mode, "")
+        log.info("Hotkey restored: %s %s", label, key)
+        self._refresh_hotkey_ui()
+        self.toast.show_message("快捷键已恢复", f"{label} {key} 现在可以用了", duration_ms=2600)
+
+    def _show_conflicts_if_any(self) -> None:
+        if self._failed_hotkey_modes():
+            self.show_hotkey_status()
+
+    def show_hotkey_status(self) -> None:
+        if getattr(self, "_hotkey_dialog_open", False):
+            return
+        self._hotkey_dialog_open = True
+        box = QMessageBox()
+        box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
+        box.setWindowModality(Qt.ApplicationModal)
+        box.setWindowTitle("快捷键状态")
+        box.setWindowIcon(app_icon())
+        box.setIconPixmap(app_icon().pixmap(64, 64))
+        box.setTextFormat(Qt.RichText)
+        lines = []
+        any_failed = False
+        for mode, label, key in self._hotkey_entries():
+            if self.native.hotkey_ok.get(mode, False):
+                lines.append(f"✓ <b>{key}</b> · {label}")
+            else:
+                any_failed = True
+                lines.append(f"⚠ <b>{key}</b> · {label} —— 被其他程序占用")
+        lines.append("")
+        if any_failed:
+            lines.append("被占用的键每 3 秒自动重试；退出占用它的程序后会自动恢复。")
+            lines.append("右下角悬浮条始终可以直接截图/录制。")
+            box.setText("<b>有快捷键暂不可用</b>")
+        else:
+            lines.append("三个全局快捷键都在后台线程中注册，正常常驻。")
+            box.setText("<b>快捷键正常</b>")
+        box.setInformativeText("<br>".join(lines))
+        config_button = box.addButton("打开配置", QMessageBox.AcceptRole)
+        box.addButton("关闭", QMessageBox.RejectRole)
+        QTimer.singleShot(0, lambda: (bring_to_front(int(box.winId())), box.raise_(), box.activateWindow()))
+        box.exec_()
+        self._hotkey_dialog_open = False
+        if box.clickedButton() is config_button:
+            self.edit_config()
 
     # ------------------------------------------------------------------ actions
     def _on_hotkey(self, mode: str) -> None:
@@ -228,13 +371,23 @@ class Controller(QObject):
             return
         self._pending_mode = mode
         self.toast.hide()
+        self._set_bar_visible(False)
         labels = {"screenshot": "拖动框选截图区域", "video": "拖动框选录制区域", "gif": "拖动框选 GIF 区域"}
         self.tray.set_status(f"{APP_NAME} · {labels.get(mode, '拖动框选')}")
         self.state = self.SELECTING
         if not self.overlay.start(mode):
             self.state = self.IDLE
             self.tray.set_recording(False)
+            self._set_bar_visible(True)
             self.toast.show_message("无法读取屏幕", "请检查屏幕访问权限后重试", kind="error")
+
+    def _set_bar_visible(self, visible: bool) -> None:
+        if self.bar is None:
+            return
+        if visible:
+            self.bar.show_bar()
+        else:
+            self.bar.hide()
 
     def _on_region_selected(self, region: ScreenRect) -> None:
         if self.state != self.SELECTING:
@@ -257,6 +410,7 @@ class Controller(QObject):
                     log.exception("Could not capture screenshot")
                     return
             self._open_editor(image)
+            self._set_bar_visible(True)
             return
         self.state = self.ARMING
         self._pending_region = region
@@ -297,6 +451,7 @@ class Controller(QObject):
         self.state = self.IDLE
         self._pending_region = None
         self.tray.set_recording(False)
+        self._set_bar_visible(True)
         log.info("Recording start cancelled during arming")
 
     def _begin_recording(self) -> None:
@@ -426,6 +581,7 @@ class Controller(QObject):
         self._max_timer.stop()
         self._last_path = result.path
         self._recording_mode = "video"
+        self._set_bar_visible(True)
         copied = False
         if self.cfg.copy_to_clipboard:
             copied = copy_file_to_clipboard(result.path)
@@ -469,6 +625,7 @@ class Controller(QObject):
         self.tray.reset_busy()
         self._max_timer.stop()
         self._recording_mode = "video"
+        self._set_bar_visible(True)
         title = "GIF 生成失败" if mode == "gif" else "录制失败"
         self.toast.show_message(title, message, kind="error", duration_ms=8000)
         self.tray.show_toast(f"{APP_NAME} {title}", message)
@@ -482,6 +639,7 @@ class Controller(QObject):
         self.state = self.IDLE
         self._pending_mode = "video"
         self.tray.set_recording(False)
+        self._set_bar_visible(True)
         log.info("Selection cancelled")
 
     def _on_max_duration(self) -> None:
@@ -592,10 +750,11 @@ class Controller(QObject):
 
     def _on_native_failed(self, message: str) -> None:
         log.error("Native service error: %s", message)
+        self._refresh_hotkey_ui()
         self.tray.set_status(f"{APP_NAME} · 快捷键不可用")
         self.toast.show_message(
             "快捷键注册失败",
-            f"{message}。可编辑 {CONFIG_PATH} 后重新启动。",
+            f"{message}。点击右下角悬浮条仍可使用。",
             kind="error",
             duration_ms=9000,
         )
@@ -616,9 +775,12 @@ class Controller(QObject):
             self.overlay.cancel()
 
     def _on_control_activate(self) -> None:
+        self.native.retry_failed()
+        self._set_bar_visible(True)
+        self._refresh_hotkey_ui()
         self.toast.show_message(
             f"{APP_NAME} 已在运行",
-            f"F1 截图 · F2 视频 · F3 GIF；可从系统托盘打开菜单",
+            f"F1 截图 · F2 视频 · F3 GIF；可从悬浮条或系统托盘打开菜单",
             duration_ms=2800,
         )
 
@@ -631,18 +793,28 @@ class Controller(QObject):
         box.setIconPixmap(app_icon().pixmap(64, 64))
         box.setTextFormat(Qt.RichText)
         box.setText(f"<b>{APP_NAME} 已在系统托盘运行</b>")
-        box.setInformativeText(
-            "<br>".join(
+        lines = [
+            f"<b>{self.cfg.screenshot_hotkey}</b>：截图、标注、贴图",
+            f"<b>{self.cfg.hotkey}</b>：录制 MP4",
+            f"<b>{self.cfg.gif_hotkey}</b>：录制 GIF",
+            "",
+            "拖拽框选；单击直接截/录鼠标下整个窗口。",
+            "右下角有悬浮控制条；如果托盘图标被 Windows 收进 ^ 里，用它即可。",
+        ]
+        failed = [
+            f"{label} {key}"
+            for mode, label, key in self._hotkey_entries()
+            if not self.native.hotkey_ok.get(mode, False)
+        ]
+        if failed:
+            lines.extend(
                 [
-                    f"<b>{self.cfg.screenshot_hotkey}</b>：截图、标注、贴图",
-                    f"<b>{self.cfg.hotkey}</b>：录制 MP4",
-                    f"<b>{self.cfg.gif_hotkey}</b>：录制 GIF",
                     "",
-                    "拖拽框选；单击直接截/录鼠标下整个窗口。",
-                    "程序没有主窗口，关闭这个提示后请从托盘图标或快捷键使用。",
+                    f"⚠ 这些快捷键被其他程序占用：{'、'.join(failed)}",
+                    "仍可点击右下角悬浮条；占用解除后会自动恢复。",
                 ]
             )
-        )
+        box.setInformativeText("<br>".join(lines))
         start_button = box.addButton("开始截图", QMessageBox.AcceptRole)
         box.addButton("稍后", QMessageBox.RejectRole)
         QTimer.singleShot(0, lambda: (bring_to_front(int(box.winId())), box.raise_(), box.activateWindow()))
@@ -666,6 +838,8 @@ class Controller(QObject):
 
     def _shutdown(self) -> None:
         log.info("Shutting down")
+        self._shutting_down = True
+        self._hotkey_timer.stop()
         self.state = self.IDLE
         self._max_timer.stop()
         try:
@@ -681,6 +855,8 @@ class Controller(QObject):
             pin.close()
         self.toast.hide()
         self.tray.hide()
+        if self.bar is not None:
+            self.bar.close()
         self.app.quit()
 
 
@@ -734,7 +910,7 @@ def main(argv: list[str] | None = None) -> int:
         log.info("--stop/--quit requested but Vnipaste is not running")
         return 0
 
-    controller = Controller(app, cfg)
+    controller = Controller(app, cfg, first_run=first_run)
     app.aboutToQuit.connect(lambda: log.info("Event loop finished"))
     if first_run and not args.start:
         QTimer.singleShot(900, controller.show_welcome)
