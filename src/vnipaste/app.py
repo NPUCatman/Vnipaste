@@ -43,7 +43,7 @@ from .recorder import (
     probe_ffmpeg,
     unique_output_path,
 )
-from .screen import ScreenRect, make_even, set_dpi_awareness
+from .screen import ScreenRect, bring_to_front, make_even, set_dpi_awareness
 from .startup import is_autostart_enabled, open_path, set_autostart
 from .toast import Toast
 from .tray import TrayIcon, app_icon
@@ -618,9 +618,37 @@ class Controller(QObject):
     def _on_control_activate(self) -> None:
         self.toast.show_message(
             f"{APP_NAME} 已在运行",
-            f"按 {self.cfg.hotkey} 框选录制；可从系统托盘打开设置",
+            f"F1 截图 · F2 视频 · F3 GIF；可从系统托盘打开菜单",
             duration_ms=2800,
         )
+
+    def show_welcome(self) -> None:
+        box = QMessageBox()
+        box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
+        box.setWindowModality(Qt.ApplicationModal)
+        box.setWindowTitle(f"{APP_NAME} 已启动")
+        box.setWindowIcon(app_icon())
+        box.setIconPixmap(app_icon().pixmap(64, 64))
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<b>{APP_NAME} 已在系统托盘运行</b>")
+        box.setInformativeText(
+            "<br>".join(
+                [
+                    f"<b>{self.cfg.screenshot_hotkey}</b>：截图、标注、贴图",
+                    f"<b>{self.cfg.hotkey}</b>：录制 MP4",
+                    f"<b>{self.cfg.gif_hotkey}</b>：录制 GIF",
+                    "",
+                    "拖拽框选；单击直接截/录鼠标下整个窗口。",
+                    "程序没有主窗口，关闭这个提示后请从托盘图标或快捷键使用。",
+                ]
+            )
+        )
+        start_button = box.addButton("开始截图", QMessageBox.AcceptRole)
+        box.addButton("稍后", QMessageBox.RejectRole)
+        QTimer.singleShot(0, lambda: (bring_to_front(int(box.winId())), box.raise_(), box.activateWindow()))
+        box.exec_()
+        if box.clickedButton() is start_button:
+            self.start_selection("screenshot")
 
     # ------------------------------------------------------------------ shutdown
     def quit(self) -> None:
@@ -671,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
+    first_run = not CONFIG_PATH.exists()
     cfg = Config.load()
     setup_logging(cfg.log_level)
     log.info("%s %s starting (python=%s, frozen=%s)", APP_NAME, __version__, sys.version.split()[0], getattr(sys, "frozen", False))
@@ -707,6 +736,8 @@ def main(argv: list[str] | None = None) -> int:
 
     controller = Controller(app, cfg)
     app.aboutToQuit.connect(lambda: log.info("Event loop finished"))
+    if first_run and not args.start:
+        QTimer.singleShot(900, controller.show_welcome)
     if args.start:
         QTimer.singleShot(700, controller.start_selection)
 

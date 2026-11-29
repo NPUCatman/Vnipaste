@@ -40,12 +40,15 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; refusing to build.' }
 }
 
-Write-Host 'Building dist\Vnipaste.exe ...'
+Write-Host 'Building dist\Vnipaste\Vnipaste.exe ...'
 $pyinstaller = Join-Path $root '.venv\Scripts\pyinstaller.exe'
+if (Test-Path (Join-Path $root 'dist\Vnipaste.exe')) {
+    Remove-Item -LiteralPath (Join-Path $root 'dist\Vnipaste.exe') -Force
+}
 & $pyinstaller `
     --noconfirm `
     --clean `
-    --onefile `
+    --onedir `
     --windowed `
     --noupx `
     --name Vnipaste `
@@ -59,7 +62,13 @@ $pyinstaller = Join-Path $root '.venv\Scripts\pyinstaller.exe'
     packaging\entry.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 
-$exe = Join-Path $root 'dist\Vnipaste.exe'
-if (-not (Test-Path $exe)) { throw 'Build finished but dist\Vnipaste.exe is missing.' }
-$size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
-Write-Host "Built $exe ($size MB)"
+$folder = Join-Path $root 'dist\Vnipaste'
+$exe = Join-Path $folder 'Vnipaste.exe'
+if (-not (Test-Path $exe)) { throw 'Build finished but dist\Vnipaste\Vnipaste.exe is missing.' }
+$version = (Select-String -Path (Join-Path $root 'src\vnipaste\__init__.py') -Pattern '__version__ = "([^"]+)"').Matches.Groups[1].Value
+$zip = Join-Path $root "dist\Vnipaste-$version-portable.zip"
+if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $zip -CompressionLevel Optimal
+$size = [math]::Round(((Get-ChildItem $folder -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Write-Host "Built $exe (folder $size MB)"
+Write-Host "Built $zip"

@@ -1,11 +1,12 @@
 #Requires -Version 5.1
 <#
 Install Vnipaste for the current user (no administrator rights).
+The app is a portable folder: Vnipaste.exe plus its _internal folder.
 
 Usage:
-  pwsh -File scripts\install.ps1
-  pwsh -File scripts\install.ps1 -Autostart
-  pwsh -File scripts\install.ps1 -NoLaunch
+  powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+  powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Autostart
+  powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -NoLaunch
 #>
 [CmdletBinding()]
 param(
@@ -15,20 +16,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$source = Join-Path $root 'dist\Vnipaste.exe'
-if (-not (Test-Path $source)) {
-    throw "dist\Vnipaste.exe not found. Run scripts\build.ps1 first."
+$sourceDir = Join-Path $root 'dist\Vnipaste'
+$sourceExe = Join-Path $sourceDir 'Vnipaste.exe'
+if (-not (Test-Path $sourceExe)) {
+    throw "dist\Vnipaste\Vnipaste.exe not found. Run scripts\build.ps1 first."
 }
 
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Vnipaste'
 $target = Join-Path $installDir 'Vnipaste.exe'
-New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
 if (Test-Path $target) {
     try { & $target --quit | Out-Null } catch { }
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 700
 }
-Copy-Item -LiteralPath $source -Destination $target -Force
+if (Test-Path $installDir) {
+    Remove-Item -LiteralPath $installDir -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installDir -Recurse -Force
 
 $shell = New-Object -ComObject WScript.Shell
 function New-Shortcut([string]$Path) {
@@ -37,7 +42,7 @@ function New-Shortcut([string]$Path) {
     $lnk.TargetPath = $target
     $lnk.WorkingDirectory = $installDir
     $lnk.IconLocation = "$target,0"
-    $lnk.Description = 'Vnipaste - F2 框选录屏'
+    $lnk.Description = 'Vnipaste - F1 截图 / F2 MP4 / F3 GIF'
     $lnk.Save()
 }
 
@@ -57,5 +62,5 @@ Write-Host "Installed to $target"
 Write-Host 'Start Menu and Desktop shortcuts were created.'
 if (-not $NoLaunch) {
     Start-Process -FilePath $target -WorkingDirectory $installDir
-    Write-Host 'Vnipaste is running in the system tray. Press F2 to record.'
+    Write-Host 'Vnipaste is running in the system tray. Press F1 / F2 / F3 to start.'
 }

@@ -8,9 +8,9 @@ Vnipaste 是一个面向 Windows 的轻量级“Snipaste + 录屏表情包”工
 - **F2**：框选录制 → 自动保存 **H.264 MP4** → 文件进剪贴板
 - **F3**：框选录制 → 自动转 **GIF**（控制宽度、帧率、颜色和目标体积）→ GIF 文件进剪贴板
 - 拖拽 = 自定义区域；**单击 = 直接截/录鼠标下整个窗口**（桌面/任务栏退化为整屏）
-- 常驻系统托盘，单文件绿色版，无网络请求
+- 常驻系统托盘，便携文件夹版，无网络请求
 
-> 当前版本：`0.2.0`（Windows 10 2004+ / Windows 11，已在 Windows 11 双屏混合缩放环境实测）
+> 当前版本：`0.2.1`（Windows 10 2004+ / Windows 11，已在 Windows 11 双屏混合缩放环境实测）
 
 ## 为什么没有直接用现成的？
 
@@ -65,16 +65,17 @@ Vnipaste 是一个面向 Windows 的轻量级“Snipaste + 录屏表情包”工
 
 ## 快速开始
 
-### 方式一：直接运行构建好的 exe
+### 方式一：直接运行构建好的便携版
 
 ```powershell
-# 在仓库根目录
-.\dist\Vnipaste.exe
+.\dist\Vnipaste\Vnipaste.exe
 ```
 
-首次运行后托盘出现 Vnipaste 图标，并提示三个快捷键。按 **F1 / F2 / F3** 即可。
+也可以解压 `dist\Vnipaste-0.2.1-portable.zip`，进入解压后的 `Vnipaste` 文件夹，双击 `Vnipaste.exe`。
 
-> `dist\Vnipaste.exe` 是构建产物，不提交到 Git；请按“构建”一节生成。
+首次运行会弹出一个欢迎框，说明它常驻托盘；之后按 **F1 / F2 / F3** 使用。
+
+> 这是 **onedir 便携版**：`Vnipaste.exe` 必须和 `_internal` 文件夹放在一起，不能只把 exe 单独拷走。不要用旧版的单文件 exe。
 
 ### 方式二：从源码运行
 
@@ -245,7 +246,7 @@ F1 / F2 / F3
 - **录制不依赖 ffmpeg 抓屏**：Python 侧用 `mss` 抓物理像素，原始 BGRA 通过管道给 ffmpeg；精确控制选区，并避开 `gdigrab` 在 DPI 虚拟化下的偏移。
 - **HUD 不入镜**：`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`；录制边框只画在选区外。
 - **GIF 两遍调色板**：`palettegen` + `paletteuse`，`dither=bayer`；体积超限时逐级缩放/降帧/降色。
-- **单文件启动**：ffmpeg 用 `CREATE_NO_WINDOW`，程序本身为托盘应用，不弹控制台。
+- **onedir 启动**：ffmpeg 用 `CREATE_NO_WINDOW`，程序本身为托盘应用，不弹控制台；不使用单文件自解压，避免临时目录/杀软导致的“双击没反应”。
 
 ### 目录结构
 
@@ -276,12 +277,31 @@ scripts/          # build / install / run / 图标生成
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-产物：`dist\Vnipaste.exe`（单文件，PyInstaller `--onefile --windowed`）。
+产物：
+
+- `dist\Vnipaste\Vnipaste.exe`（便携文件夹版，含 `_internal`）
+- `dist\Vnipaste-0.2.1-portable.zip`（可直接解压使用）
+
+构建使用 PyInstaller `--onedir --windowed`。**不使用 onefile**：单文件模式需要把运行库解压到临时目录，在部分安全软件/受限临时目录下会报 `Could not create temporary directory!`，表现为双击无反应。
 
 - 构建前会运行全部测试
 - 跳过测试：`scripts\build.ps1 -SkipTests`
 - 图标：`scripts\make_icon.py` 生成 `assets\vnipaste.png` / `.ico`
 - 版本信息：`packaging\version_info.txt`
+
+### exe 打不开 / 双击没反应？
+
+1. 确认路径是 `Vnipaste.exe` **所在的文件夹**里的 exe，并且同目录有 `_internal`；不要只复制 exe。
+2. 首次启动会弹欢迎框；若没有，检查托盘溢出区（`^`）里是否有 Vnipaste 图标。
+3. 从 PowerShell 运行一次，观察是否有报错：
+
+   ```powershell
+   .\dist\Vnipaste\Vnipaste.exe
+   ```
+
+4. 查看日志：`%LOCALAPPDATA%\Vnipaste\logs\vnipaste.log`。
+5. 若被 SmartScreen/杀软拦截，选择“仍要运行”或将安装目录加入信任；exe 未签名。
+6. F2/F3 需要 ffmpeg；F1 截图不需要。
 
 ### 测试
 
